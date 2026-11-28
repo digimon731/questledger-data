@@ -69,6 +69,7 @@ ns.SharedQuests = {
 [4301]={lvl=55,xp=5650,xpLvl=52,choice={{link="item:11906",count=1},{link="item:11907",count=1}},fac={Alliance=true}},
 [4491]={lvl=55,xp=5650,xpLvl=51,choice={{link="item:11910",count=1},{link="item:11911",count=1},{link="item:11913",count=1},{link="item:270122",count=1}},fac={Alliance=true}},
 [4492]={lvl=55,xp=2800,xpLvl=51,fac={Alliance=true}},
+[4493]={lvl=53,xp=525,xpLvl=54,fac={Alliance=true}},
 [4501]={lvl=55,xp=5650,xpLvl=52,choice={{link="item:11918",count=1},{link="item:11919",count=1}},fac={Alliance=true}},
 [4503]={lvl=51,xp=4900,xpLvl=52,choice={{link="item:11915",count=1},{link="item:11916",count=1},{link="item:11917",count=1}},fac={Alliance=true}},
 [4504]={lvl=54,xp=5450,xpLvl=52,money=18450,fac={Alliance=true}},
