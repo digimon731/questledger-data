@@ -1,0 +1,68 @@
+name: Auto-merge submissions
+
+# Every hour, valid submissions that are at least an hour old are added to the shared database.
+# The hour gives the maintainer time to look first. Skipped: issues labelled needs-review
+# (money warnings), hold (maintainer said wait), invalid or merged.
+#
+# Security: like submission.yml, the issue text never reaches a command line or the log.
+# Each body is written to a file by gh and parsed by scripts/submission.ps1.
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: merge-data
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find submissions
+        run: |
+          cutoff=$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)
+          gh issue list --state open --label data-submission --label valid --limit 100 \
+            --json number,labels,updatedAt \
+            --jq "[.[] | select(([.labels[].name] | any(. == \"needs-review\" or . == \"hold\" or . == \"invalid\" or . == \"merged\")) | not) | select(.updatedAt <= \"$cutoff\")] | sort_by(.number) | .[].number" \
+            > "$RUNNER_TEMP/issues.txt"
+          echo "Ready: $(wc -l < "$RUNNER_TEMP/issues.txt")"
+
+      - name: Merge
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          while read -r ISSUE; do
+            [ -n "$ISSUE" ] || continue
+            gh issue view "$ISSUE" --json body --jq '.body // ""' > "$RUNNER_TEMP/body.txt"
+            pwsh -NoProfile -File ./scripts/submission.ps1 -Mode merge \
+              -BodyFile "$RUNNER_TEMP/body.txt" \
+              -CommentFile "$RUNNER_TEMP/comment.md" \
+              -ResultFile "$RUNNER_TEMP/result.txt"
+            if [ "$(cat "$RUNNER_TEMP/result.txt")" != "merged" ]; then
+              git checkout -- data
+              gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/comment.md"
+              gh issue edit "$ISSUE" --add-label invalid --remove-label valid
+              continue
+            fi
+            git add data/observations.txt data/SharedData.lua
+            if git diff --cached --quiet; then
+              echo "#$ISSUE: nothing new."
+            else
+              git commit -q -m "Add data submission #$ISSUE"
+              git push -q
+            fi
+            gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/comment.md"
+            gh issue edit "$ISSUE" --add-label merged --remove-label approved,valid
+            gh issue close "$ISSUE" --reason completed
+          done < "$RUNNER_TEMP/issues.txt"

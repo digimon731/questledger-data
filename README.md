@@ -20,7 +20,7 @@ The submission is checked automatically within a minute and gets a reply. If som
 
 ## How submissions are merged
 1. The [Data submission](.github/workflows/submission.yml) workflow checks every issue that contains an export: the header, the check line (so cut-off or edited text is rejected), and that every value is a plausible number.
-2. A maintainer reviews the submission and adds the **approved** label.
+2. A valid submission is merged automatically once it is an hour old (the [Auto-merge](.github/workflows/auto-merge.yml) workflow runs every hour). A submission with money warnings gets **needs-review** and waits for a maintainer. A maintainer can merge one right away with the **approved** label, or stop one with **hold**.
 3. The workflow adds every record as one report in `data/observations.txt`, rebuilds `data/SharedData.lua`, commits it, and closes the issue.
 
 When reports disagree, the value reported most often wins. For XP, the report from the lowest player level wins, because quests give less XP once you out-level them.

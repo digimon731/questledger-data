@@ -1,7 +1,9 @@
 name: Data submission
 
 # Every issue that contains a Quest Ledger export is checked automatically and gets a reply.
-# A maintainer adds the "approved" label to merge it into the shared database.
+# Valid submissions are merged automatically by auto-merge.yml once they are an hour old.
+# A maintainer can merge one at once with the "approved" label, or stop it with "hold".
+# Submissions with money warnings get "needs-review" and wait for a maintainer.
 #
 # Security: the issue text is never put into a command line or the log. It is read from the
 # event file into body.txt and parsed by scripts/submission.ps1, which only keeps numbers.
@@ -50,12 +52,14 @@ jobs:
           gh label create invalid --color d93f0b --description "No readable data" --force
           gh label create approved --color 5319e7 --description "Maintainer: merge this submission" --force
           gh label create merged --color 6f42c1 --description "Added to the database" --force
+          gh label create needs-review --color fbca04 --description "Valid, but a maintainer checks it first" --force
+          gh label create hold --color b60205 --description "Maintainer: do not merge automatically" --force
           gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/comment.md"
-          if [ "$(cat "$RUNNER_TEMP/result.txt")" = "valid" ]; then
-            gh issue edit "$ISSUE" --add-label data-submission,valid --remove-label invalid
-          else
-            gh issue edit "$ISSUE" --add-label data-submission,invalid --remove-label valid
-          fi
+          case "$(cat "$RUNNER_TEMP/result.txt")" in
+            valid)  gh issue edit "$ISSUE" --add-label data-submission,valid --remove-label invalid,needs-review ;;
+            review) gh issue edit "$ISSUE" --add-label data-submission,valid,needs-review --remove-label invalid ;;
+            *)      gh issue edit "$ISSUE" --add-label data-submission,invalid --remove-label valid,needs-review ;;
+          esac
 
   merge:
     if: >-
@@ -113,5 +117,5 @@ jobs:
             git push
           fi
           gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/comment.md"
-          gh issue edit "$ISSUE" --add-label merged --remove-label approved,valid
+          gh issue edit "$ISSUE" --add-label merged --remove-label approved,valid,needs-review
           gh issue close "$ISSUE" --reason completed

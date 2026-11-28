@@ -400,7 +400,8 @@ if ($count -eq 0) {
 if ($Mode -eq 'validate') {
     [void]$reply.Add("**Thank you!** This submission has **$count** valid $noun ($details).")
     [void]$reply.Add('')
-    [void]$reply.Add('A maintainer will review it and add it to the shared database. Only the quest numbers are stored; nothing else from this issue is saved.')
+    $held = $false
+    [void]$reply.Add('It is added to the shared database automatically within a few hours, unless a maintainer holds it for review. Only the quest numbers are stored; nothing else from this issue is saved.')
     $withMoney = @($sub.Records.Values | Where-Object { $_.Contains('m') -or $_.Contains('n') -or $_.Contains('t') }).Count
     if ($withMoney -gt 0) {
         $checks = Get-MoneyChecks $sub.Records
@@ -414,6 +415,7 @@ if ($Mode -eq 'validate') {
         if ($checks.Warnings.Count -eq 0) {
             [void]$reply.Add('- The money values agree with each other.')
         } else {
+            $held = $true
             foreach ($w in @($checks.Warnings | Select-Object -First 15)) { [void]$reply.Add("- $w") }
             if ($checks.Warnings.Count -gt 15) { [void]$reply.Add("- ...and $($checks.Warnings.Count - 15) more.") }
         }
@@ -424,7 +426,11 @@ if ($Mode -eq 'validate') {
         foreach ($p in $problems) { [void]$reply.Add("- $p") }
         if ($more -gt 0) { [void]$reply.Add("- ...and $more more.") }
     }
-    Write-Reply $reply 'valid'
+    if ($held) {
+        [void]$reply.Add('')
+        [void]$reply.Add('Because of the money warnings, a maintainer reviews this submission before it is added.')
+    }
+    Write-Reply $reply $(if ($held) { 'review' } else { 'valid' })
     Write-Host "Valid: $count records, $($sub.Problems.Count) problems"
     return
 }
