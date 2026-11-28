@@ -87,7 +87,10 @@ jobs:
             *) echo "Only maintainers can approve submissions."; exit 1 ;;
           esac
 
+      # The latest main, not the commit the event saw: an earlier merge may have pushed since.
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Read the submission
         run: jq -r '.issue.body // ""' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/body.txt"
