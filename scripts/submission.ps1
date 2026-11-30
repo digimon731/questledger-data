@@ -35,7 +35,9 @@ $MaxItemID = 9999999
 $MaxCount = 1000
 $MaxItems = 12
 $MaxQuests = 5000         # per submission
-$Fields = 'l', 'g', 'x', 'm', 'n', 't', 'r', 'c', 'f'
+$Fields = 'l', 'g', 'x', 'm', 'n', 't', 'r', 'c', 'f', 'v', 'z'
+$MaxNpcID = 9999999
+$MaxMapID = 99999
 
 function Get-Checksum([string[]] $lines) {
     $sum = 0
@@ -77,7 +79,7 @@ function ConvertFrom-QuestLine([string] $line) {
     if (-not (Test-Int $id 1 $MaxQuestID)) { return $null }
     $rec = [ordered]@{ id = [int]$id }
     for ($t = 1; $t -lt $tokens.Count; $t++) {
-        if ($tokens[$t] -notmatch '^([lgxmntrcf])=(\S+)$') { return $null }
+        if ($tokens[$t] -notmatch '^([lgxmntrcfvz])=(\S+)$') { return $null }
         $key = $Matches[1]; $value = $Matches[2]
         if ($rec.Contains($key)) { return $null }
         switch ($key) {
@@ -85,6 +87,9 @@ function ConvertFrom-QuestLine([string] $line) {
             'g' { if (-not (Test-Int $value 1 $MaxGroup)) { return $null }; $rec[$key] = [string][int]$value }
             'm' { if (-not (Test-Int $value 1 $MaxMoney)) { return $null }; $rec[$key] = [string][int]$value }
             'f' { if ($value -cnotmatch '^(A|H|AH)$') { return $null }; $rec[$key] = $value }
+            # The NPC the quest was taken from (friendly to the reporting faction) and the map it was on.
+            'v' { if (-not (Test-Int $value 1 $MaxNpcID)) { return $null }; $rec[$key] = [string][int]$value }
+            'z' { if (-not (Test-Int $value 1 $MaxMapID)) { return $null }; $rec[$key] = [string][int]$value }
             'n' {
                 # Money paid at max level (XP turned into gold), with that level.
                 if ($value -notmatch '^(\d{1,8})@(\d{1,2})$') { return $null }
@@ -185,7 +190,7 @@ function Read-Observations {
     $obs = @{}
     if (-not (Test-Path $ObservationsPath)) { return $obs }
     foreach ($line in [IO.File]::ReadAllLines($ObservationsPath)) {
-        if ($line -match '^(\d+) ([lgxmntrcf]) (\S+) (\d+)$') {
+        if ($line -match '^(\d+) ([lgxmntrcfvz]) (\S+) (\d+)$') {
             $id = [int]$Matches[1]
             if (-not $obs.ContainsKey($id)) { $obs[$id] = @{} }
             if (-not $obs[$id].ContainsKey($Matches[2])) { $obs[$id][$Matches[2]] = @{} }
@@ -199,7 +204,8 @@ function Write-Observations($obs) {
     $out = New-Object Collections.ArrayList
     [void]$out.Add('# Quest Ledger shared observations: <quest ID> <field> <value> <times reported>')
     [void]$out.Add('# Fields: l level, g group size, x XP@player level, m money (copper), n money at max level@level,')
-    [void]$out.Add('#         t turn-in level:XP:money, r rewards, c reward choices, f faction (A/H)')
+    [void]$out.Add('#         t turn-in level:XP:money, r rewards, c reward choices, f faction (A/H),')
+    [void]$out.Add('#         v quest giver NPC ID, z map ID where the quest was taken')
     foreach ($id in ($obs.Keys | Sort-Object)) {
         foreach ($f in $Fields) {
             if (-not $obs[$id].ContainsKey($f)) { continue }
@@ -295,6 +301,8 @@ function Write-Lua($obs) {
         }
         if ($o.ContainsKey('r')) { $parts += 'rew=' + (ConvertTo-LuaItems (Get-Winner $o['r'])) }
         if ($o.ContainsKey('c')) { $parts += 'choice=' + (ConvertTo-LuaItems (Get-Winner $o['c'])) }
+        if ($o.ContainsKey('v')) { $parts += 'giver=' + (Get-Winner $o['v']) }
+        if ($o.ContainsKey('z')) { $parts += 'zm=' + (Get-Winner $o['z']) }
         if ($o.ContainsKey('f')) {
             $fac = @()
             if ($o['f'].ContainsKey('A')) { $fac += 'Alliance=true' }
