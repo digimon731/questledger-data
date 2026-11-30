@@ -35,7 +35,8 @@ $MaxItemID = 9999999
 $MaxCount = 1000
 $MaxItems = 12
 $MaxQuests = 5000         # per submission
-$Fields = 'l', 'g', 'x', 'm', 'n', 't', 'r', 'c', 'f', 'v', 'z'
+$Fields = 'l', 'g', 'x', 'm', 'n', 't', 'r', 'c', 'f', 'v', 'z', 's', 'e', 'w', 'o', 'p', 'k'
+$MaxSpots = 12
 $MaxNpcID = 9999999
 $MaxMapID = 99999
 
@@ -71,6 +72,14 @@ function ConvertTo-ItemList([string] $value) {
     return ($out -join '+')
 }
 
+# "42.0,65.3" (map coordinates 0-100, one decimal) -> canonical string, or $null when invalid.
+function ConvertTo-Spot([string] $value) {
+    if ($value -notmatch '^(\d{1,3})\.(\d),(\d{1,3})\.(\d)$') { return $null }
+    $x = [int]$Matches[1] + [int]$Matches[2] / 10; $y = [int]$Matches[3] + [int]$Matches[4] / 10
+    if ($x -gt 100 -or $y -gt 100) { return $null }
+    return ('{0}.{1},{2}.{3}' -f [int]$Matches[1], $Matches[2], [int]$Matches[3], $Matches[4])
+}
+
 # One quest line -> ordered dictionary of canonical field values, or $null when invalid.
 function ConvertFrom-QuestLine([string] $line) {
     $tokens = $line -split ' '
@@ -79,7 +88,7 @@ function ConvertFrom-QuestLine([string] $line) {
     if (-not (Test-Int $id 1 $MaxQuestID)) { return $null }
     $rec = [ordered]@{ id = [int]$id }
     for ($t = 1; $t -lt $tokens.Count; $t++) {
-        if ($tokens[$t] -notmatch '^([lgxmntrcfvz])=(\S+)$') { return $null }
+        if ($tokens[$t] -notmatch '^([lgxmntrcfvzsewopk])=(\S+)$') { return $null }
         $key = $Matches[1]; $value = $Matches[2]
         if ($rec.Contains($key)) { return $null }
         switch ($key) {
@@ -90,6 +99,37 @@ function ConvertFrom-QuestLine([string] $line) {
             # The NPC the quest was taken from (friendly to the reporting faction) and the map it was on.
             'v' { if (-not (Test-Int $value 1 $MaxNpcID)) { return $null }; $rec[$key] = [string][int]$value }
             'z' { if (-not (Test-Int $value 1 $MaxMapID)) { return $null }; $rec[$key] = [string][int]$value }
+            # The hand-in NPC, and the lowest player level the quest was offered at.
+            'e' { if (-not (Test-Int $value 1 $MaxNpcID)) { return $null }; $rec[$key] = [string][int]$value }
+            'o' { if (-not (Test-Int $value 1 $MaxLevel)) { return $null }; $rec[$key] = [string][int]$value }
+            # Where the quest was taken (x,y on map z) and where it was handed in (map:x,y).
+            's' { $xy = ConvertTo-Spot $value; if (-not $xy) { return $null }; $rec[$key] = $xy }
+            'w' {
+                if ($value -notmatch '^(\d{1,5}):(.+)$') { return $null }
+                $map = $Matches[1]; $xy = ConvertTo-Spot $Matches[2]
+                if (-not (Test-Int $map 1 $MaxMapID) -or -not $xy) { return $null }
+                $rec[$key] = '{0}:{1}' -f [int]$map, $xy
+            }
+            # Quests handed in just before this one was first offered (prerequisite candidates).
+            'p' {
+                $ids = $value -split '\+'
+                if ($ids.Count -gt 5) { return $null }
+                foreach ($i in $ids) { if (-not (Test-Int $i 1 $MaxQuestID)) { return $null } }
+                $rec[$key] = (($ids | ForEach-Object { [string][int]$_ }) -join '+')
+            }
+            # Where objective progress counted: objective@map:x,y, joined with +.
+            'k' {
+                $parts = $value -split '\+'
+                if ($parts.Count -gt $MaxSpots) { return $null }
+                $out = @()
+                foreach ($part in $parts) {
+                    if ($part -notmatch '^(\d{1,2})@(\d{1,5}):(.+)$') { return $null }
+                    $n = $Matches[1]; $map = $Matches[2]; $xy = ConvertTo-Spot $Matches[3]
+                    if (-not (Test-Int $n 1 10) -or -not (Test-Int $map 1 $MaxMapID) -or -not $xy) { return $null }
+                    $out += ('{0}@{1}:{2}' -f [int]$n, [int]$map, $xy)
+                }
+                $rec[$key] = ($out -join '+')
+            }
             'n' {
                 # Money paid at max level (XP turned into gold), with that level.
                 if ($value -notmatch '^(\d{1,8})@(\d{1,2})$') { return $null }
@@ -190,7 +230,7 @@ function Read-Observations {
     $obs = @{}
     if (-not (Test-Path $ObservationsPath)) { return $obs }
     foreach ($line in [IO.File]::ReadAllLines($ObservationsPath)) {
-        if ($line -match '^(\d+) ([lgxmntrcfvz]) (\S+) (\d+)$') {
+        if ($line -match '^(\d+) ([lgxmntrcfvzsewopk]) (\S+) (\d+)$') {
             $id = [int]$Matches[1]
             if (-not $obs.ContainsKey($id)) { $obs[$id] = @{} }
             if (-not $obs[$id].ContainsKey($Matches[2])) { $obs[$id][$Matches[2]] = @{} }
@@ -205,7 +245,9 @@ function Write-Observations($obs) {
     [void]$out.Add('# Quest Ledger shared observations: <quest ID> <field> <value> <times reported>')
     [void]$out.Add('# Fields: l level, g group size, x XP@player level, m money (copper), n money at max level@level,')
     [void]$out.Add('#         t turn-in level:XP:money, r rewards, c reward choices, f faction (A/H),')
-    [void]$out.Add('#         v quest giver NPC ID, z map ID where the quest was taken')
+    [void]$out.Add('#         v quest giver NPC ID, z map ID where the quest was taken, s its x,y there,')
+    [void]$out.Add('#         e hand-in NPC ID, w hand-in map:x,y, o lowest level offered at,')
+    [void]$out.Add('#         p quest handed in just before it was offered, k objective@map:x,y where progress counted')
     foreach ($id in ($obs.Keys | Sort-Object)) {
         foreach ($f in $Fields) {
             if (-not $obs[$id].ContainsKey($f)) { continue }
@@ -228,6 +270,9 @@ function Add-Observations($obs, $records) {
             if ($f -eq 'f') {
                 # Count each faction on its own, so Alliance and Horde reports add up.
                 $values = @($rec[$f].ToCharArray() | ForEach-Object { [string]$_ })
+            } elseif ($f -eq 'p' -or $f -eq 'k') {
+                # Each candidate and each spot is counted on its own, so reports add up.
+                $values = @($rec[$f] -split '\+')
             } else {
                 $values = @($rec[$f])
             }
@@ -303,6 +348,17 @@ function Write-Lua($obs) {
         if ($o.ContainsKey('c')) { $parts += 'choice=' + (ConvertTo-LuaItems (Get-Winner $o['c'])) }
         if ($o.ContainsKey('v')) { $parts += 'giver=' + (Get-Winner $o['v']) }
         if ($o.ContainsKey('z')) { $parts += 'zm=' + (Get-Winner $o['z']) }
+        if ($o.ContainsKey('s')) { $gx, $gy = (Get-Winner $o['s']) -split ','; $parts += 'gx=' + $gx; $parts += 'gy=' + $gy }
+        if ($o.ContainsKey('e')) { $parts += 'ender=' + (Get-Winner $o['e']) }
+        if ($o.ContainsKey('w')) {
+            $em, $exy = (Get-Winner $o['w']) -split ':'
+            $ex, $ey = $exy -split ','
+            $parts += 'em=' + $em; $parts += 'ex=' + $ex; $parts += 'ey=' + $ey
+        }
+        if ($o.ContainsKey('o')) {
+            # Offered at this level, so the required level is at most the lowest one reported.
+            $parts += 'offLvl=' + (($o['o'].Keys | ForEach-Object { [int]$_ } | Measure-Object -Minimum).Minimum)
+        }
         if ($o.ContainsKey('f')) {
             $fac = @()
             if ($o['f'].ContainsKey('A')) { $fac += 'Alliance=true' }
