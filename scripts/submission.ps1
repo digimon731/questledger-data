@@ -35,7 +35,7 @@ $MaxItemID = 9999999
 $MaxCount = 1000
 $MaxItems = 12
 $MaxQuests = 5000         # per submission
-$Fields = 'l', 'g', 'x', 'm', 'n', 't', 'r', 'c', 'f', 'v', 'z', 's', 'e', 'w', 'o', 'p', 'k'
+$Fields = 'l', 'g', 'x', 'm', 'n', 't', 'r', 'c', 'f', 'v', 'z', 's', 'e', 'w', 'o', 'p', 'k', 'd'
 $MaxSpots = 12
 $MaxNpcID = 9999999
 $MaxMapID = 99999
@@ -102,6 +102,8 @@ function ConvertFrom-QuestLine([string] $line) {
             # The hand-in NPC, and the lowest player level the quest was offered at.
             'e' { if (-not (Test-Int $value 1 $MaxNpcID)) { return $null }; $rec[$key] = [string][int]$value }
             'o' { if (-not (Test-Int $value 1 $MaxLevel)) { return $null }; $rec[$key] = [string][int]$value }
+            # Minutes of play the objectives took (at most 10 hours).
+            'd' { if (-not (Test-Int $value 1 600)) { return $null }; $rec[$key] = [string][int]$value }
             # Where the quest was taken (x,y on map z) and where it was handed in (map:x,y).
             's' { $xy = ConvertTo-Spot $value; if (-not $xy) { return $null }; $rec[$key] = $xy }
             'w' {
@@ -247,7 +249,8 @@ function Write-Observations($obs) {
     [void]$out.Add('#         t turn-in level:XP:money, r rewards, c reward choices, f faction (A/H),')
     [void]$out.Add('#         v quest giver NPC ID, z map ID where the quest was taken, s its x,y there,')
     [void]$out.Add('#         e hand-in NPC ID, w hand-in map:x,y, o lowest level offered at,')
-    [void]$out.Add('#         p quest handed in just before it was offered, k objective@map:x,y where progress counted')
+    [void]$out.Add('#         p quest handed in just before it was offered, k objective@map:x,y where progress counted,')
+    [void]$out.Add('#         d minutes of play its objectives took')
     foreach ($id in ($obs.Keys | Sort-Object)) {
         foreach ($f in $Fields) {
             if (-not $obs[$id].ContainsKey($f)) { continue }
@@ -358,6 +361,13 @@ function Write-Lua($obs) {
         if ($o.ContainsKey('o')) {
             # Offered at this level, so the required level is at most the lowest one reported.
             $parts += 'offLvl=' + (($o['o'].Keys | ForEach-Object { [int]$_ } | Measure-Object -Minimum).Minimum)
+        }
+        if ($o.ContainsKey('d')) {
+            # Quest time: the middle of all reports (one very slow or fast player does not move it).
+            $all = @()
+            foreach ($k in $o['d'].Keys) { for ($i = 0; $i -lt $o['d'][$k]; $i++) { $all += [int]$k } }
+            $all = $all | Sort-Object
+            $parts += 'mins=' + $all[[int][math]::Floor(($all.Count - 1) / 2)]
         }
         if ($o.ContainsKey('f')) {
             $fac = @()
