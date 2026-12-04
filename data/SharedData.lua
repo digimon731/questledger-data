@@ -457,7 +457,7 @@ ns.SharedQuests = {
 [81954]={xp=310,xpLvl=51,money=600,fac={Alliance=true}},
 [81956]={xp=206,xpLvl=54,money=600,fac={Alliance=true}},
 [82084]={lvl=45,xp=2008,xpLvl=53,fac={Alliance=true}},
-[83934]={lvl=60,xp=8549,xpLvl=55,money=24900,giver=227853,zm=1434,gx=28.5,gy=75.9,offLvl=55,fac={Alliance=true}},
+[83934]={lvl=60,xp=8549,xpLvl=55,money=24900,moneyMax=24900,moneyMaxLvl=60,giver=227853,zm=1434,gx=28.5,gy=75.8,ender=227853,em=1434,ex=28.5,ey=75.8,offLvl=55,fac={Alliance=true}},
 [84135]={lvl=60,xp=1650,xpLvl=56,fac={Alliance=true}},
 [84137]={lvl=60,xp=4950,xpLvl=56,money=14850,fac={Alliance=true}},
 [84138]={lvl=60,xp=4950,xpLvl=56,money=14850,fac={Alliance=true}},
@@ -707,9 +707,12 @@ ns.SharedQuests = {
 }
 ns.SharedFlights = {
 ["19>2"]=220,
+["19>3276"]=362,
+["2>19"]=246,
 ["2>45"]=178,
 ["2>71"]=158,
 ["2>74"]=246,
+["27>64"]=386,
 ["27>79"]=799,
 ["3276>2"]=244,
 ["71>19"]=290,

@@ -1,8 +1,11 @@
 # Quest Ledger shared flight times: <from node>><to node> <seconds> <times reported>
 19>2 220 1
+19>3276 362 1
+2>19 246 1
 2>45 178 1
 2>71 158 1
 2>74 246 1
+27>64 386 1
 27>79 799 1
 3276>2 244 1
 71>19 290 1
