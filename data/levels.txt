@@ -1,0 +1,5 @@
+# Quest Ledger levelling stats: <class> <race> <level> <kills> <kill XP> <turn-ins> <quest XP> <fight s> <play s> <reports>
+PALADIN Dwarf 2 8 670 0 0 39 90 1
+PALADIN Dwarf 3 21 1161 2 120 256 592 1
+PALADIN Dwarf 4 12 576 6 1560 79 557 1
+PALADIN Dwarf 5 25 1132 5 1910 241 977 1
