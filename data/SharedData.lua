@@ -695,3 +695,11 @@ ns.SharedQuests = {
 [99258]={lvl=43,xp=3550,xpLvl=49,fac={Alliance=true}},
 [99670]={lvl=60,xp=650,xpLvl=58,choice={{link="item:275738",count=1}},giver=40833,zm=2482,gx=68.9,gy=50.5,ender=267158,em=2482,ex=41.6,ey=45.7,offLvl=58,fac={Alliance=true}},
 }
+ns.SharedFlights = {
+["19>2"]=220,
+["2>45"]=178,
+["2>71"]=158,
+["2>74"]=246,
+["27>79"]=799,
+["71>19"]=290,
+}
