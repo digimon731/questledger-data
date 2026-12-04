@@ -172,7 +172,7 @@ function ConvertFrom-QuestLine([string] $line) {
 
 # Finds every export block in the text. Returns records, problems and header details.
 function Read-Submission([string] $text) {
-    $result = [ordered]@{ Records = [ordered]@{}; Flights = [ordered]@{}; Problems = New-Object Collections.ArrayList; Exports = 0; Versions = @{}; Clients = @{}; Locales = @{} }
+    $result = [ordered]@{ Records = [ordered]@{}; Flights = [ordered]@{}; Levels = [ordered]@{}; Problems = New-Object Collections.ArrayList; Exports = 0; Versions = @{}; Clients = @{}; Locales = @{} }
     $lines = ($text -replace "`r", '') -split "`n"
     $inBlock = $false
     $body = $null
@@ -217,6 +217,16 @@ function Read-Submission([string] $text) {
                         $result.Flights[$Matches[1] + '>' + $Matches[2]] = $secs
                     } else {
                         [void]$result.Problems.Add("Export ${blockNo}, line ${lineNo}: not a valid flight. It was skipped.")
+                    }
+                    continue
+                }
+                if ($q -match '^L(\d{1,2}) c=([A-Z]{3,12}) r=([A-Za-z]{3,20}) k=(\d{1,6}):(\d{1,9}) q=(\d{1,5}):(\d{1,9}) f=(\d{1,7}) p=(\d{1,7})$') {
+                    # Levelling stats of one character for one finished level.
+                    $lv = [int]$Matches[1]; $play = [int]$Matches[9]
+                    if ($lv -ge 1 -and $lv -le 59 -and $play -ge 60 -and $play -le 172800 -and [int]$Matches[8] -le $play) {
+                        $result.Levels[('{0} {1} {2}' -f $Matches[2], $Matches[3], $lv)] = @([int]$Matches[4], [long]$Matches[5], [int]$Matches[6], [long]$Matches[7], [int]$Matches[8], $play)
+                    } else {
+                        [void]$result.Problems.Add("Export ${blockNo}, line ${lineNo}: not a valid level record. It was skipped.")
                     }
                     continue
                 }
@@ -352,6 +362,26 @@ function Write-Flights($fl) {
         foreach ($v in ($fl[$k].Keys | Sort-Object { [int]$_ })) { [void]$out.Add(('{0} {1} {2}' -f $k, $v, $fl[$k][$v])) }
     }
     [IO.File]::WriteAllText($FlightsPath, (($out -join "`n") + "`n"))
+}
+
+# levels.txt: "<class> <race> <level> <kills> <kill XP> <turn-ins> <quest XP> <fight s> <play s> <reports>", summed.
+$LevelsPath = Join-Path $Root 'data/levels.txt'
+function Add-Levels($levels) {
+    $sum = @{}
+    if (Test-Path $LevelsPath) {
+        foreach ($line in [IO.File]::ReadAllLines($LevelsPath)) {
+            $p = $line -split ' '
+            if ($p.Count -eq 10 -and $line -notmatch '^#') { $sum[($p[0..2] -join ' ')] = @($p[3..9] | ForEach-Object { [long]$_ }) }
+        }
+    }
+    foreach ($k in $levels.Keys) {
+        $v = @($levels[$k]) + @(1)
+        if ($sum.ContainsKey($k)) { for ($i = 0; $i -lt 7; $i++) { $sum[$k][$i] += $v[$i] } } else { $sum[$k] = @($v | ForEach-Object { [long]$_ }) }
+    }
+    $out = New-Object Collections.ArrayList
+    [void]$out.Add('# Quest Ledger levelling stats: <class> <race> <level> <kills> <kill XP> <turn-ins> <quest XP> <fight s> <play s> <reports>')
+    foreach ($k in ($sum.Keys | Sort-Object)) { [void]$out.Add($k + ' ' + ($sum[$k] -join ' ')) }
+    [IO.File]::WriteAllText($LevelsPath, (($out -join "`n") + "`n"))
 }
 
 function Write-Lua($obs, $fl) {
@@ -497,6 +527,7 @@ if (-not $BodyFile -or -not (Test-Path $BodyFile)) { throw 'BodyFile is required
 $sub = Read-Submission ([IO.File]::ReadAllText($BodyFile))
 $count = $sub.Records.Count
 $flightCount = $sub.Flights.Count
+$levelCount = $sub.Levels.Count
 $noun = if ($count -eq 1) { 'quest record' } else { 'quest records' }
 $details = 'Quest Ledger {0}, client {1}, {2}' -f (($sub.Versions.Keys | Sort-Object) -join '/'), (($sub.Clients.Keys | Sort-Object) -join '/'), (($sub.Locales.Keys | Sort-Object) -join '/')
 
@@ -504,7 +535,7 @@ $reply = New-Object Collections.ArrayList
 $problems = @($sub.Problems | Select-Object -First 20)
 $more = $sub.Problems.Count - $problems.Count
 
-if ($count -eq 0 -and $flightCount -eq 0) {
+if ($count -eq 0 -and $flightCount -eq 0 -and $levelCount -eq 0) {
     [void]$reply.Add('**No quest records could be read from this submission.**')
     [void]$reply.Add('')
     foreach ($p in $problems) { [void]$reply.Add("- $p") }
@@ -519,6 +550,7 @@ if ($count -eq 0 -and $flightCount -eq 0) {
 if ($Mode -eq 'validate') {
     [void]$reply.Add("**Thank you!** This submission has **$count** valid $noun ($details).")
     if ($flightCount -gt 0) { [void]$reply.Add("It also has **$flightCount** flight times.") }
+    if ($levelCount -gt 0) { [void]$reply.Add("It also has levelling stats for **$levelCount** levels.") }
     [void]$reply.Add('')
     $held = $false
     [void]$reply.Add('It is added to the shared database automatically within a few hours, unless a maintainer holds it for review. Only the quest numbers are stored; nothing else from this issue is saved.')
@@ -567,6 +599,7 @@ foreach ($k in $sub.Flights.Keys) {
     if ($fl[$k].ContainsKey($v)) { $fl[$k][$v]++ } else { $fl[$k][$v] = 1 }
 }
 if ($flightCount -gt 0) { Write-Flights $fl }
+if ($levelCount -gt 0) { Add-Levels $sub.Levels }
 Write-Lua $obs $fl
 [void]$reply.Add("**Added to the shared database:** $count $noun, $new of them new. Thank you for contributing!")
 if ($flightCount -gt 0) { [void]$reply.Add("Also $flightCount flight times.") }
