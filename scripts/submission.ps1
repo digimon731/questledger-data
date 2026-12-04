@@ -399,7 +399,7 @@ function Write-Lua($obs, $fl) {
             # Quest time: the middle of all reports (one very slow or fast player does not move it).
             $all = @()
             foreach ($k in $o['d'].Keys) { for ($i = 0; $i -lt $o['d'][$k]; $i++) { $all += [int]$k } }
-            $all = $all | Sort-Object
+            $all = @($all | Sort-Object)
             $parts += 'mins=' + $all[[int][math]::Floor(($all.Count - 1) / 2)]
         }
         if ($o.ContainsKey('f')) {
@@ -417,7 +417,7 @@ function Write-Lua($obs, $fl) {
         foreach ($k in ($fl.Keys | Sort-Object)) {
             $all = @()
             foreach ($v in $fl[$k].Keys) { for ($i = 0; $i -lt $fl[$k][$v]; $i++) { $all += [int]$v } }
-            $all = $all | Sort-Object
+            $all = @($all | Sort-Object)
             [void]$out.Add(('["{0}"]={1},' -f $k, $all[[int][math]::Floor(($all.Count - 1) / 2)]))
         }
     }
