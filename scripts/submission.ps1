@@ -172,7 +172,7 @@ function ConvertFrom-QuestLine([string] $line) {
 
 # Finds every export block in the text. Returns records, problems and header details.
 function Read-Submission([string] $text) {
-    $result = [ordered]@{ Records = [ordered]@{}; Problems = New-Object Collections.ArrayList; Exports = 0; Versions = @{}; Clients = @{}; Locales = @{} }
+    $result = [ordered]@{ Records = [ordered]@{}; Flights = [ordered]@{}; Problems = New-Object Collections.ArrayList; Exports = 0; Versions = @{}; Clients = @{}; Locales = @{} }
     $lines = ($text -replace "`r", '') -split "`n"
     $inBlock = $false
     $body = $null
@@ -210,6 +210,16 @@ function Read-Submission([string] $text) {
             $lineNo = 0
             foreach ($q in $body) {
                 $lineNo++
+                if ($q -match '^F(\d{1,6})>(\d{1,6}) s=(\d{1,4}) n=(\d{1,4})$') {
+                    # A flight: from and to flight master node IDs, average seconds over n flights.
+                    $secs = [int]$Matches[3]
+                    if ($Matches[1] -ne $Matches[2] -and $secs -ge 10 -and $secs -le 3600) {
+                        $result.Flights[$Matches[1] + '>' + $Matches[2]] = $secs
+                    } else {
+                        [void]$result.Problems.Add("Export ${blockNo}, line ${lineNo}: not a valid flight. It was skipped.")
+                    }
+                    continue
+                }
                 $rec = ConvertFrom-QuestLine $q
                 if (-not $rec) {
                     [void]$result.Problems.Add("Export ${blockNo}, quest line ${lineNo}: not a valid record. It was skipped.")
@@ -321,7 +331,30 @@ function ConvertTo-LuaItems([string] $value) {
     return '{' + ($items -join ',') + '}'
 }
 
-function Write-Lua($obs) {
+# flights.txt: "<from node>><to node> <seconds> <times reported>" per line, sorted.
+$FlightsPath = Join-Path $Root 'data/flights.txt'
+function Read-Flights {
+    $fl = @{}
+    if (-not (Test-Path $FlightsPath)) { return $fl }
+    foreach ($line in [IO.File]::ReadAllLines($FlightsPath)) {
+        if ($line -match '^(\d+>\d+) (\d+) (\d+)$') {
+            if (-not $fl.ContainsKey($Matches[1])) { $fl[$Matches[1]] = @{} }
+            $fl[$Matches[1]][$Matches[2]] = [int]$Matches[3]
+        }
+    }
+    return $fl
+}
+
+function Write-Flights($fl) {
+    $out = New-Object Collections.ArrayList
+    [void]$out.Add('# Quest Ledger shared flight times: <from node>><to node> <seconds> <times reported>')
+    foreach ($k in ($fl.Keys | Sort-Object)) {
+        foreach ($v in ($fl[$k].Keys | Sort-Object { [int]$_ })) { [void]$out.Add(('{0} {1} {2}' -f $k, $v, $fl[$k][$v])) }
+    }
+    [IO.File]::WriteAllText($FlightsPath, (($out -join "`n") + "`n"))
+}
+
+function Write-Lua($obs, $fl) {
     $out = New-Object Collections.ArrayList
     [void]$out.Add('-- Quest Ledger shared quest data, generated from data/observations.txt.')
     [void]$out.Add('-- Do not edit by hand: changes are overwritten by the next submission.')
@@ -376,6 +409,17 @@ function Write-Lua($obs) {
             $parts += 'fac={' + ($fac -join ',') + '}'
         }
         [void]$out.Add(('[{0}]={{{1}}},' -f $id, ($parts -join ',')))
+    }
+    [void]$out.Add('}')
+    # Flight times between flight masters: the middle of all reports, in seconds.
+    [void]$out.Add('ns.SharedFlights = {')
+    if ($fl) {
+        foreach ($k in ($fl.Keys | Sort-Object)) {
+            $all = @()
+            foreach ($v in $fl[$k].Keys) { for ($i = 0; $i -lt $fl[$k][$v]; $i++) { $all += [int]$v } }
+            $all = $all | Sort-Object
+            [void]$out.Add(('["{0}"]={1},' -f $k, $all[[int][math]::Floor(($all.Count - 1) / 2)]))
+        }
     }
     [void]$out.Add('}')
     [IO.File]::WriteAllText($LuaPath, (($out -join "`n") + "`n"))
@@ -444,7 +488,7 @@ function Write-Reply([string[]] $lines, [string] $result) {
 }
 
 if ($Mode -eq 'build') {
-    Write-Lua (Read-Observations)
+    Write-Lua (Read-Observations) (Read-Flights)
     Write-Host "Rebuilt $LuaPath"
     return
 }
@@ -452,6 +496,7 @@ if ($Mode -eq 'build') {
 if (-not $BodyFile -or -not (Test-Path $BodyFile)) { throw 'BodyFile is required for validate and merge.' }
 $sub = Read-Submission ([IO.File]::ReadAllText($BodyFile))
 $count = $sub.Records.Count
+$flightCount = $sub.Flights.Count
 $noun = if ($count -eq 1) { 'quest record' } else { 'quest records' }
 $details = 'Quest Ledger {0}, client {1}, {2}' -f (($sub.Versions.Keys | Sort-Object) -join '/'), (($sub.Clients.Keys | Sort-Object) -join '/'), (($sub.Locales.Keys | Sort-Object) -join '/')
 
@@ -459,7 +504,7 @@ $reply = New-Object Collections.ArrayList
 $problems = @($sub.Problems | Select-Object -First 20)
 $more = $sub.Problems.Count - $problems.Count
 
-if ($count -eq 0) {
+if ($count -eq 0 -and $flightCount -eq 0) {
     [void]$reply.Add('**No quest records could be read from this submission.**')
     [void]$reply.Add('')
     foreach ($p in $problems) { [void]$reply.Add("- $p") }
@@ -473,6 +518,7 @@ if ($count -eq 0) {
 
 if ($Mode -eq 'validate') {
     [void]$reply.Add("**Thank you!** This submission has **$count** valid $noun ($details).")
+    if ($flightCount -gt 0) { [void]$reply.Add("It also has **$flightCount** flight times.") }
     [void]$reply.Add('')
     $held = $false
     [void]$reply.Add('It is added to the shared database automatically within a few hours, unless a maintainer holds it for review. Only the quest numbers are stored; nothing else from this issue is saved.')
@@ -514,8 +560,16 @@ $obs = Read-Observations
 $new = @($sub.Records.Keys | Where-Object { -not $obs.ContainsKey([int]$_) }).Count
 Add-Observations $obs $sub.Records
 Write-Observations $obs
-Write-Lua $obs
+$fl = Read-Flights
+foreach ($k in $sub.Flights.Keys) {
+    $v = [string]$sub.Flights[$k]
+    if (-not $fl.ContainsKey($k)) { $fl[$k] = @{} }
+    if ($fl[$k].ContainsKey($v)) { $fl[$k][$v]++ } else { $fl[$k][$v] = 1 }
+}
+if ($flightCount -gt 0) { Write-Flights $fl }
+Write-Lua $obs $fl
 [void]$reply.Add("**Added to the shared database:** $count $noun, $new of them new. Thank you for contributing!")
+if ($flightCount -gt 0) { [void]$reply.Add("Also $flightCount flight times.") }
 [void]$reply.Add('')
 [void]$reply.Add('They will be included in the next Quest Ledger release.')
 Write-Reply $reply 'merged'

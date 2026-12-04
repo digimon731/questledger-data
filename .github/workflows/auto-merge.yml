@@ -57,7 +57,7 @@ jobs:
               gh issue edit "$ISSUE" --add-label invalid --remove-label valid
               continue
             fi
-            git add data/observations.txt data/SharedData.lua
+            git add data/observations.txt data/SharedData.lua $(ls data/flights.txt 2>/dev/null)
             if git diff --cached --quiet; then
               echo "#$ISSUE: nothing new."
             else
