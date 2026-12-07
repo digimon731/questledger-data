@@ -88,7 +88,7 @@ function ConvertFrom-QuestLine([string] $line) {
     if (-not (Test-Int $id 1 $MaxQuestID)) { return $null }
     $rec = [ordered]@{ id = [int]$id }
     for ($t = 1; $t -lt $tokens.Count; $t++) {
-        if ($tokens[$t] -notmatch '^([lgxmntrcfvzsewopk])=(\S+)$') { return $null }
+        if ($tokens[$t] -notmatch '^([lgxmntrcfvzsewopkd])=(\S+)$') { return $null }
         $key = $Matches[1]; $value = $Matches[2]
         if ($rec.Contains($key)) { return $null }
         switch ($key) {
@@ -252,7 +252,7 @@ function Read-Observations {
     $obs = @{}
     if (-not (Test-Path $ObservationsPath)) { return $obs }
     foreach ($line in [IO.File]::ReadAllLines($ObservationsPath)) {
-        if ($line -match '^(\d+) ([lgxmntrcfvzsewopk]) (\S+) (\d+)$') {
+        if ($line -match '^(\d+) ([lgxmntrcfvzsewopkd]) (\S+) (\d+)$') {
             $id = [int]$Matches[1]
             if (-not $obs.ContainsKey($id)) { $obs[$id] = @{} }
             if (-not $obs[$id].ContainsKey($Matches[2])) { $obs[$id][$Matches[2]] = @{} }
