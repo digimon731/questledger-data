@@ -172,7 +172,7 @@ function ConvertFrom-QuestLine([string] $line) {
 
 # Finds every export block in the text. Returns records, problems and header details.
 function Read-Submission([string] $text) {
-    $result = [ordered]@{ Records = [ordered]@{}; Flights = [ordered]@{}; Levels = [ordered]@{}; Problems = New-Object Collections.ArrayList; Exports = 0; Versions = @{}; Clients = @{}; Locales = @{} }
+    $result = [ordered]@{ Records = [ordered]@{}; Flights = [ordered]@{}; Levels = [ordered]@{}; NotOffered = [ordered]@{}; Problems = New-Object Collections.ArrayList; Exports = 0; Versions = @{}; Clients = @{}; Locales = @{} }
     $lines = ($text -replace "`r", '') -split "`n"
     $inBlock = $false
     $body = $null
@@ -227,6 +227,16 @@ function Read-Submission([string] $text) {
                         $result.Levels[('{0} {1} {2}' -f $Matches[2], $Matches[3], $lv)] = @([int]$Matches[4], [long]$Matches[5], [int]$Matches[6], [long]$Matches[7], [int]$Matches[8], $play)
                     } else {
                         [void]$result.Problems.Add("Export ${blockNo}, line ${lineNo}: not a valid level record. It was skipped.")
+                    }
+                    continue
+                }
+                if ($q -match '^N(\d{1,7}) l=(\d{1,2})$') {
+                    # The quest giver stood there but did not offer this quest at this level.
+                    $lv = [int]$Matches[2]
+                    if ($lv -ge 1 -and $lv -le $MaxLevel) {
+                        $result.NotOffered[[string][int]$Matches[1]] = $lv
+                    } else {
+                        [void]$result.Problems.Add("Export ${blockNo}, line ${lineNo}: not a valid not-offered record. It was skipped.")
                     }
                     continue
                 }
@@ -384,6 +394,31 @@ function Add-Levels($levels) {
     [IO.File]::WriteAllText($LevelsPath, (($out -join "`n") + "`n"))
 }
 
+# notoffered.txt: "<questID> <highest level it was not offered at> <reports>" per line, sorted.
+# Two reports make it shared: the route then leaves that quest out for everyone.
+$NotOfferedPath = Join-Path $Root 'data/notoffered.txt'
+$NotOfferedReports = 2
+function Read-NotOffered {
+    $no = @{}
+    if (-not (Test-Path $NotOfferedPath)) { return $no }
+    foreach ($line in [IO.File]::ReadAllLines($NotOfferedPath)) {
+        if ($line -match '^(\d+) (\d+) (\d+)$') { $no[[int]$Matches[1]] = @([int]$Matches[2], [int]$Matches[3]) }
+    }
+    return $no
+}
+
+function Add-NotOffered($reports) {
+    $no = Read-NotOffered
+    foreach ($k in $reports.Keys) {
+        $id = [int]$k; $lv = [int]$reports[$k]
+        if ($no.ContainsKey($id)) { $no[$id] = @([math]::Max($no[$id][0], $lv), ($no[$id][1] + 1)) } else { $no[$id] = @($lv, 1) }
+    }
+    $out = New-Object Collections.ArrayList
+    [void]$out.Add('# Quest Ledger: quests a giver did not offer: <questID> <highest level> <reports>')
+    foreach ($id in ($no.Keys | Sort-Object)) { [void]$out.Add(('{0} {1} {2}' -f $id, $no[$id][0], $no[$id][1])) }
+    [IO.File]::WriteAllText($NotOfferedPath, (($out -join "`n") + "`n"))
+}
+
 function Write-Lua($obs, $fl) {
     $out = New-Object Collections.ArrayList
     [void]$out.Add('-- Quest Ledger shared quest data, generated from data/observations.txt.')
@@ -450,6 +485,13 @@ function Write-Lua($obs, $fl) {
             $all = @($all | Sort-Object)
             [void]$out.Add(('["{0}"]={1},' -f $k, $all[[int][math]::Floor(($all.Count - 1) / 2)]))
         }
+    }
+    [void]$out.Add('}')
+    # Quests givers did not offer, reported by at least two submissions: quest -> highest level.
+    [void]$out.Add('ns.SharedNotOffered = {')
+    $no = Read-NotOffered
+    foreach ($id in ($no.Keys | Sort-Object)) {
+        if ($no[$id][1] -ge $NotOfferedReports) { [void]$out.Add(('[{0}]={1},' -f $id, $no[$id][0])) }
     }
     [void]$out.Add('}')
     [IO.File]::WriteAllText($LuaPath, (($out -join "`n") + "`n"))
@@ -528,6 +570,7 @@ $sub = Read-Submission ([IO.File]::ReadAllText($BodyFile))
 $count = $sub.Records.Count
 $flightCount = $sub.Flights.Count
 $levelCount = $sub.Levels.Count
+$notOfferedCount = $sub.NotOffered.Count
 $noun = if ($count -eq 1) { 'quest record' } else { 'quest records' }
 $details = 'Quest Ledger {0}, client {1}, {2}' -f (($sub.Versions.Keys | Sort-Object) -join '/'), (($sub.Clients.Keys | Sort-Object) -join '/'), (($sub.Locales.Keys | Sort-Object) -join '/')
 
@@ -535,7 +578,7 @@ $reply = New-Object Collections.ArrayList
 $problems = @($sub.Problems | Select-Object -First 20)
 $more = $sub.Problems.Count - $problems.Count
 
-if ($count -eq 0 -and $flightCount -eq 0 -and $levelCount -eq 0) {
+if ($count -eq 0 -and $flightCount -eq 0 -and $levelCount -eq 0 -and $notOfferedCount -eq 0) {
     [void]$reply.Add('**No quest records could be read from this submission.**')
     [void]$reply.Add('')
     foreach ($p in $problems) { [void]$reply.Add("- $p") }
@@ -551,6 +594,7 @@ if ($Mode -eq 'validate') {
     [void]$reply.Add("**Thank you!** This submission has **$count** valid $noun ($details).")
     if ($flightCount -gt 0) { [void]$reply.Add("It also has **$flightCount** flight times.") }
     if ($levelCount -gt 0) { [void]$reply.Add("It also has levelling stats for **$levelCount** levels.") }
+    if ($notOfferedCount -gt 0) { [void]$reply.Add("It also reports **$notOfferedCount** quests a quest giver did not offer.") }
     [void]$reply.Add('')
     $held = $false
     [void]$reply.Add('It is added to the shared database automatically within a few hours, unless a maintainer holds it for review. Only the quest numbers are stored; nothing else from this issue is saved.')
@@ -600,6 +644,7 @@ foreach ($k in $sub.Flights.Keys) {
 }
 if ($flightCount -gt 0) { Write-Flights $fl }
 if ($levelCount -gt 0) { Add-Levels $sub.Levels }
+if ($notOfferedCount -gt 0) { Add-NotOffered $sub.NotOffered }
 Write-Lua $obs $fl
 [void]$reply.Add("**Added to the shared database:** $count $noun, $new of them new. Thank you for contributing!")
 if ($flightCount -gt 0) { [void]$reply.Add("Also $flightCount flight times.") }

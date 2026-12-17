@@ -1148,3 +1148,5 @@ ns.SharedFlights = {
 ["8>6"]=110,
 ["8>7"]=154,
 }
+ns.SharedNotOffered = {
+}
