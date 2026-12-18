@@ -1,0 +1,12 @@
+# Quest Ledger: quests a giver did not offer: <questID> <highest level> <reports>
+4185 60 1
+4186 60 1
+5542 60 1
+5543 60 1
+6182 60 1
+6183 60 1
+6403 60 1
+6501 60 1
+60860 60 1
+96075 60 1
+96076 60 1
