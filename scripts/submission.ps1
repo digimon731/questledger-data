@@ -172,7 +172,7 @@ function ConvertFrom-QuestLine([string] $line) {
 
 # Finds every export block in the text. Returns records, problems and header details.
 function Read-Submission([string] $text) {
-    $result = [ordered]@{ Records = [ordered]@{}; Flights = [ordered]@{}; Levels = [ordered]@{}; NotOffered = [ordered]@{}; Entrances = [ordered]@{}; Blocks = New-Object Collections.ArrayList; Problems = New-Object Collections.ArrayList; Exports = 0; Versions = @{}; Clients = @{}; Locales = @{} }
+    $result = [ordered]@{ Records = [ordered]@{}; Flights = [ordered]@{}; Levels = [ordered]@{}; NotOffered = [ordered]@{}; Entrances = [ordered]@{}; Blocks = New-Object Collections.ArrayList; SeenLines = @{}; Problems = New-Object Collections.ArrayList; Exports = 0; Versions = @{}; Clients = @{}; Locales = @{} }
     $lines = ($text -replace "`r", '') -split "`n"
     $inBlock = $false
     $body = $null
@@ -262,7 +262,12 @@ function Read-Submission([string] $text) {
                     [void]$result.Problems.Add("Export ${blockNo}, quest line ${lineNo}: not a valid record. It was skipped.")
                 } else {
                     $result.Records[[string]$rec.id] = $rec   # a later line for the same quest wins
-                    $blockRecords[[string]$rec.id] = $rec
+                    # The same record can reach a carrier from one player more than once
+                    # (relayed by several players). An identical line is one report, not two.
+                    if (-not $result.SeenLines.ContainsKey($q)) {
+                        $result.SeenLines[$q] = $true
+                        $blockRecords[[string]$rec.id] = $rec
+                    }
                 }
             }
             continue
