@@ -172,7 +172,7 @@ function ConvertFrom-QuestLine([string] $line) {
 
 # Finds every export block in the text. Returns records, problems and header details.
 function Read-Submission([string] $text) {
-    $result = [ordered]@{ Records = [ordered]@{}; Flights = [ordered]@{}; Levels = [ordered]@{}; NotOffered = [ordered]@{}; Entrances = [ordered]@{}; Problems = New-Object Collections.ArrayList; Exports = 0; Versions = @{}; Clients = @{}; Locales = @{} }
+    $result = [ordered]@{ Records = [ordered]@{}; Flights = [ordered]@{}; Levels = [ordered]@{}; NotOffered = [ordered]@{}; Entrances = [ordered]@{}; Blocks = New-Object Collections.ArrayList; Problems = New-Object Collections.ArrayList; Exports = 0; Versions = @{}; Clients = @{}; Locales = @{} }
     $lines = ($text -replace "`r", '') -split "`n"
     $inBlock = $false
     $body = $null
@@ -207,6 +207,10 @@ function Read-Submission([string] $text) {
                 continue
             }
             $result.Exports++
+            # Each export block is its own player's report (a "Records for others" player's
+            # export carries other players' blocks after their own), so quests count per block.
+            $blockRecords = [ordered]@{}
+            [void]$result.Blocks.Add($blockRecords)
             $lineNo = 0
             foreach ($q in $body) {
                 $lineNo++
@@ -258,6 +262,7 @@ function Read-Submission([string] $text) {
                     [void]$result.Problems.Add("Export ${blockNo}, quest line ${lineNo}: not a valid record. It was skipped.")
                 } else {
                     $result.Records[[string]$rec.id] = $rec   # a later line for the same quest wins
+                    $blockRecords[[string]$rec.id] = $rec
                 }
             }
             continue
@@ -611,6 +616,9 @@ function Get-MoneyChecks($records) {
                 $xpAtMax = Get-XPAtLevel ([int]$parts[0]) $questLevel $nAt
                 if ($xpAtMax -ge 100) {
                     $rate = ($n - $(if ($null -ne $m) { $m } else { 0 })) / $xpAtMax
+                    # The same money at max level as below it: this quest pays no extra for the
+                    # XP it no longer gives. That happens, so it is no warning and no rate.
+                    if ($null -ne $m -and $n -eq $m) { continue }
                     [void]$rates.Add($rate)
                     if ($rate -le 0 -or $rate -gt 50) {
                         [void]$warnings.Add([string]::Format([Globalization.CultureInfo]::InvariantCulture, "Quest {0}: max-level money gives {1:0.0} copper per XP, which is implausible.", $id, $rate))
@@ -704,7 +712,7 @@ if ($Mode -eq 'validate') {
 # merge
 $obs = Read-Observations
 $new = @($sub.Records.Keys | Where-Object { -not $obs.ContainsKey([int]$_) }).Count
-Add-Observations $obs $sub.Records
+foreach ($block in $sub.Blocks) { Add-Observations $obs $block }
 Write-Observations $obs
 $fl = Read-Flights
 foreach ($k in $sub.Flights.Keys) {
