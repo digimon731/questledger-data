@@ -172,7 +172,7 @@ function ConvertFrom-QuestLine([string] $line) {
 
 # Finds every export block in the text. Returns records, problems and header details.
 function Read-Submission([string] $text) {
-    $result = [ordered]@{ Records = [ordered]@{}; Flights = [ordered]@{}; Levels = [ordered]@{}; NotOffered = [ordered]@{}; Problems = New-Object Collections.ArrayList; Exports = 0; Versions = @{}; Clients = @{}; Locales = @{} }
+    $result = [ordered]@{ Records = [ordered]@{}; Flights = [ordered]@{}; Levels = [ordered]@{}; NotOffered = [ordered]@{}; Entrances = [ordered]@{}; Problems = New-Object Collections.ArrayList; Exports = 0; Versions = @{}; Clients = @{}; Locales = @{} }
     $lines = ($text -replace "`r", '') -split "`n"
     $inBlock = $false
     $body = $null
@@ -237,6 +237,19 @@ function Read-Submission([string] $text) {
                         $result.NotOffered[[string][int]$Matches[1]] = $lv
                     } else {
                         [void]$result.Problems.Add("Export ${blockNo}, line ${lineNo}: not a valid not-offered record. It was skipped.")
+                    }
+                    continue
+                }
+                if ($q -match "^G(\d{1,7}) m=(\d{1,6}) x=(\d{1,2}(?:\.\d)?) y=(\d{1,2}(?:\.\d)?) d=([A-Za-z'_:-]{2,48})$") {
+                    # A dungeon entrance: where the player stood as the loading screen into it began
+                    # (confirmed by two of their own zone-ins). Only the game's map position and the
+                    # dungeon's name; nothing about the player.
+                    $ex = [double]::Parse($Matches[3], [Globalization.CultureInfo]::InvariantCulture)
+                    $ey = [double]::Parse($Matches[4], [Globalization.CultureInfo]::InvariantCulture)
+                    if ($ex -gt 0 -and $ex -lt 100 -and $ey -gt 0 -and $ey -lt 100) {
+                        $result.Entrances[$Matches[1]] = @([int]$Matches[2], $ex, $ey, ($Matches[5] -replace '_', ' '))
+                    } else {
+                        [void]$result.Problems.Add("Export ${blockNo}, line ${lineNo}: not a valid dungeon entrance. It was skipped.")
                     }
                     continue
                 }
@@ -419,6 +432,51 @@ function Add-NotOffered($reports) {
     [IO.File]::WriteAllText($NotOfferedPath, (($out -join "`n") + "`n"))
 }
 
+# entrances.txt: "<instance ID> <map> <x> <y> <reports> <name>" per line. A report within
+# $EntranceNear map units of a known spot on the same map counts for it; else it is a new spot.
+# Two reports make a spot shared.
+$EntrancesPath = Join-Path $Root 'data/entrances.txt'
+$EntranceReports = 2
+$EntranceNear = 1.5
+function Read-Entrances {
+    $list = New-Object Collections.ArrayList
+    if (-not (Test-Path $EntrancesPath)) { return ,$list }
+    foreach ($line in [IO.File]::ReadAllLines($EntrancesPath)) {
+        if ($line -match '^(\d+) (\d+) ([\d.]+) ([\d.]+) (\d+) (.+)$') {
+            [void]$list.Add([pscustomobject]@{ Id = [int]$Matches[1]; Map = [int]$Matches[2]
+                X = [double]::Parse($Matches[3], [Globalization.CultureInfo]::InvariantCulture)
+                Y = [double]::Parse($Matches[4], [Globalization.CultureInfo]::InvariantCulture)
+                N = [int]$Matches[5]; Name = $Matches[6] })
+        }
+    }
+    return ,$list
+}
+function Add-Entrances($reports) {
+    $list = Read-Entrances
+    foreach ($k in @($reports.Keys)) {
+        $r = $reports[$k]
+        $id = [int]$k; $m = [int]$r[0]; $x = [double]$r[1]; $y = [double]$r[2]; $name = [string]$r[3]
+        $hit = $null
+        foreach ($e in $list) {
+            if ($e.Id -eq $id -and $e.Map -eq $m -and [math]::Sqrt([math]::Pow($e.X - $x, 2) + [math]::Pow($e.Y - $y, 2)) -le $EntranceNear) { $hit = $e; break }
+        }
+        if ($hit) {
+            $n = $hit.N
+            $hit.X = [math]::Round(($hit.X * $n + $x) / ($n + 1), 1)
+            $hit.Y = [math]::Round(($hit.Y * $n + $y) / ($n + 1), 1)
+            $hit.N = $n + 1
+        } else {
+            [void]$list.Add([pscustomobject]@{ Id = $id; Map = $m; X = $x; Y = $y; N = 1; Name = $name })
+        }
+    }
+    $out = New-Object Collections.ArrayList
+    [void]$out.Add('# Quest Ledger dungeon entrances: <instance ID> <map> <x> <y> <reports> <name>')
+    foreach ($e in ($list | Sort-Object Id, @{ Expression = 'N'; Descending = $true })) {
+        [void]$out.Add([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0} {1} {2:0.0} {3:0.0} {4} {5}', $e.Id, $e.Map, $e.X, $e.Y, $e.N, $e.Name))
+    }
+    [IO.File]::WriteAllText($EntrancesPath, (($out -join "`n") + "`n"))
+}
+
 function Write-Lua($obs, $fl) {
     $out = New-Object Collections.ArrayList
     [void]$out.Add('-- Quest Ledger shared quest data, generated from data/observations.txt.')
@@ -488,6 +546,16 @@ function Write-Lua($obs, $fl) {
     }
     [void]$out.Add('}')
     # Quests givers did not offer, reported by at least two submissions: quest -> highest level.
+    [void]$out.Add('ns.SharedEntrances = {')
+    $seenEntrance = @{}
+    foreach ($e in ((Read-Entrances) | Sort-Object Id, @{ Expression = 'N'; Descending = $true })) {
+        if ($e.N -ge $EntranceReports -and -not $seenEntrance.ContainsKey($e.Id)) {
+            $seenEntrance[$e.Id] = $true
+            $nm = ($e.Name -replace '\\', '') -replace '"', ''
+            [void]$out.Add([string]::Format([Globalization.CultureInfo]::InvariantCulture, '["{0}"]={{{1},{2:0.0},{3:0.0}}},', $nm, $e.Map, $e.X, $e.Y))
+        }
+    }
+    [void]$out.Add('}')
     [void]$out.Add('ns.SharedNotOffered = {')
     $no = Read-NotOffered
     foreach ($id in ($no.Keys | Sort-Object)) {
@@ -571,6 +639,7 @@ $count = $sub.Records.Count
 $flightCount = $sub.Flights.Count
 $levelCount = $sub.Levels.Count
 $notOfferedCount = $sub.NotOffered.Count
+$entranceCount = $sub.Entrances.Count
 $noun = if ($count -eq 1) { 'quest record' } else { 'quest records' }
 $details = 'Quest Ledger {0}, client {1}, {2}' -f (($sub.Versions.Keys | Sort-Object) -join '/'), (($sub.Clients.Keys | Sort-Object) -join '/'), (($sub.Locales.Keys | Sort-Object) -join '/')
 
@@ -578,7 +647,7 @@ $reply = New-Object Collections.ArrayList
 $problems = @($sub.Problems | Select-Object -First 20)
 $more = $sub.Problems.Count - $problems.Count
 
-if ($count -eq 0 -and $flightCount -eq 0 -and $levelCount -eq 0 -and $notOfferedCount -eq 0) {
+if ($count -eq 0 -and $flightCount -eq 0 -and $levelCount -eq 0 -and $notOfferedCount -eq 0 -and $entranceCount -eq 0) {
     [void]$reply.Add('**No quest records could be read from this submission.**')
     [void]$reply.Add('')
     foreach ($p in $problems) { [void]$reply.Add("- $p") }
@@ -595,6 +664,7 @@ if ($Mode -eq 'validate') {
     if ($flightCount -gt 0) { [void]$reply.Add("It also has **$flightCount** flight times.") }
     if ($levelCount -gt 0) { [void]$reply.Add("It also has levelling stats for **$levelCount** levels.") }
     if ($notOfferedCount -gt 0) { [void]$reply.Add("It also reports **$notOfferedCount** quests a quest giver did not offer.") }
+    if ($entranceCount -gt 0) { [void]$reply.Add("It also has **$entranceCount** dungeon entrances.") }
     [void]$reply.Add('')
     $held = $false
     [void]$reply.Add('It is added to the shared database automatically within a few hours, unless a maintainer holds it for review. Only the quest numbers are stored; nothing else from this issue is saved.')
@@ -645,6 +715,7 @@ foreach ($k in $sub.Flights.Keys) {
 if ($flightCount -gt 0) { Write-Flights $fl }
 if ($levelCount -gt 0) { Add-Levels $sub.Levels }
 if ($notOfferedCount -gt 0) { Add-NotOffered $sub.NotOffered }
+if ($entranceCount -gt 0) { Add-Entrances $sub.Entrances }
 Write-Lua $obs $fl
 [void]$reply.Add("**Added to the shared database:** $count $noun, $new of them new. Thank you for contributing!")
 if ($flightCount -gt 0) { [void]$reply.Add("Also $flightCount flight times.") }
