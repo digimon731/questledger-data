@@ -8,6 +8,8 @@ name: Data submission
 # Security: the issue text is never put into a command line or the log. It is read from the
 # event file into body.txt and parsed by scripts/submission.ps1, which only keeps numbers.
 
+# The issue form adds no label of its own (the check adds "data-submission"), so opening an issue
+# starts one run, not a second skipped one for the form's label.
 on:
   issues:
     types: [opened, edited, labeled]

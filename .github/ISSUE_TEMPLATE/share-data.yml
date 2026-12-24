@@ -1,7 +1,6 @@
 name: Share Quest Ledger data
 description: Paste the text from the Share data window in Quest Ledger.
 title: "Quest data"
-labels: ["data-submission"]
 body:
   - type: markdown
     attributes:
