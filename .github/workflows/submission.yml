@@ -47,6 +47,19 @@ jobs:
           -CommentFile "$env:RUNNER_TEMP/comment.md"
           -ResultFile "$env:RUNNER_TEMP/result.txt"
 
+      # An export from an older addon version: thank them and ask them to update, since newer
+      # versions plan better routes and record more. Best effort: a failed lookup adds nothing.
+      - name: Update note
+        continue-on-error: true
+        run: |
+          latest=$(curl -fsSL https://api.github.com/repos/digimon731/questledger/releases/latest | jq -r '.tag_name // ""' | sed 's/^v//')
+          [ -n "$latest" ] || exit 0
+          oldest=$(grep -oE '^QLX1 addon=[0-9]+\.[0-9]+(\.[0-9]+)?' "$RUNNER_TEMP/body.txt" | sed 's/.*addon=//' | sort -V | head -1)
+          [ -n "$oldest" ] || exit 0
+          if [ "$oldest" != "$latest" ] && [ "$(printf '%s\n%s\n' "$oldest" "$latest" | sort -V | head -1)" = "$oldest" ]; then
+            printf '\n**Please update Quest Ledger X:** this export came from version %s, and %s is out ([CurseForge](https://www.curseforge.com/projects/1832720)). Newer versions plan better routes and share more with other players in game.\n' "$oldest" "$latest" >> "$RUNNER_TEMP/comment.md"
+          fi
+
       - name: Reply and label
         run: |
           gh label create data-submission --color 1d76db --description "Quest Ledger data" --force
