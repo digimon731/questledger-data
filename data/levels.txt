@@ -1,4 +1,6 @@
 # Quest Ledger levelling stats: <class> <race> <level> <kills> <kill XP> <turn-ins> <quest XP> <fight s> <play s> <reports>
+DRUID NightElf 58 10 5490 0 0 311 1059 1
+DRUID NightElf 59 203 79078 39 130036 2932 10728 1
 PALADIN Dwarf 10 53 4161 4 3425 1090 2654 1
 PALADIN Dwarf 11 61 6551 3 1255 1363 3023 1
 PALADIN Dwarf 12 57 4745 9 5080 769 2956 1
