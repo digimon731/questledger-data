@@ -566,6 +566,22 @@ function Write-Lua($obs, $fl) {
         }
     }
     [void]$out.Add('}')
+    # Kill and quest XP per 10-level band from every finished level players shared: the route
+    # learns from it how much of levelling comes from kills (band -> {kill XP, quest XP, levels}).
+    [void]$out.Add('ns.SharedKillXP = {')
+    if (Test-Path $LevelsPath) {
+        $band = @{}
+        foreach ($line in [IO.File]::ReadAllLines($LevelsPath)) {
+            $p = $line -split ' '
+            if ($p.Count -eq 10 -and $line -notmatch '^#') {
+                $b = [int]([math]::Floor([int]$p[2] / 10) * 10)
+                if (-not $band.ContainsKey($b)) { $band[$b] = @([long]0, [long]0, 0) }
+                $band[$b][0] += [long]$p[4]; $band[$b][1] += [long]$p[6]; $band[$b][2] += 1
+            }
+        }
+        foreach ($b in ($band.Keys | Sort-Object)) { [void]$out.Add(('[{0}]={{{1},{2},{3}}},' -f $b, $band[$b][0], $band[$b][1], $band[$b][2])) }
+    }
+    [void]$out.Add('}')
     [void]$out.Add('ns.SharedNotOffered = {')
     $no = Read-NotOffered
     foreach ($id in ($no.Keys | Sort-Object)) {
