@@ -421,6 +421,7 @@ function Add-Levels($levels) {
 # Two reports make it shared: the route then leaves that quest out for everyone.
 $NotOfferedPath = Join-Path $Root 'data/notoffered.txt'
 $NotOfferedReports = 2
+$NotOfferedAbove = 3     # levels above the quest at which one report is enough
 function Read-NotOffered {
     $no = @{}
     if (-not (Test-Path $NotOfferedPath)) { return $no }
@@ -585,7 +586,13 @@ function Write-Lua($obs, $fl) {
     [void]$out.Add('ns.SharedNotOffered = {')
     $no = Read-NotOffered
     foreach ($id in ($no.Keys | Sort-Object)) {
-        if ($no[$id][1] -ge $NotOfferedReports) { [void]$out.Add(('[{0}]={1},' -f $id, $no[$id][0])) }
+        # One report is enough when it came 3+ levels above the quest's level (it should clearly
+        # have been offered); reports below the quest's level are the level lock and never count.
+        $ql = $null
+        if ($obs -and $obs.ContainsKey($id) -and $obs[$id].ContainsKey('l')) { $ql = [int](Get-Winner $obs[$id]['l']) }
+        if ($null -ne $ql -and $no[$id][0] -lt $ql) { continue }
+        $sure = $no[$id][1] -ge $NotOfferedReports -or ($null -ne $ql -and $no[$id][0] -ge $ql + $NotOfferedAbove)
+        if ($sure) { [void]$out.Add(('[{0}]={1},' -f $id, $no[$id][0])) }
     }
     [void]$out.Add('}')
     [IO.File]::WriteAllText($LuaPath, (($out -join "`n") + "`n"))
