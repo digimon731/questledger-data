@@ -172,7 +172,7 @@ function ConvertFrom-QuestLine([string] $line) {
 
 # Finds every export block in the text. Returns records, problems and header details.
 function Read-Submission([string] $text) {
-    $result = [ordered]@{ Records = [ordered]@{}; Flights = [ordered]@{}; Levels = [ordered]@{}; NotOffered = [ordered]@{}; Entrances = [ordered]@{}; Blocks = New-Object Collections.ArrayList; SeenLines = @{}; Problems = New-Object Collections.ArrayList; Exports = 0; Versions = @{}; Clients = @{}; Locales = @{} }
+    $result = [ordered]@{ Records = [ordered]@{}; Flights = [ordered]@{}; Levels = [ordered]@{}; NotOffered = [ordered]@{}; Pace = New-Object Collections.ArrayList; Entrances = [ordered]@{}; Blocks = New-Object Collections.ArrayList; SeenLines = @{}; Problems = New-Object Collections.ArrayList; Exports = 0; Versions = @{}; Clients = @{}; Locales = @{} }
     $lines = ($text -replace "`r", '') -split "`n"
     $inBlock = $false
     $body = $null
@@ -231,6 +231,16 @@ function Read-Submission([string] $text) {
                         $result.Levels[('{0} {1} {2}' -f $Matches[2], $Matches[3], $lv)] = @([int]$Matches[4], [long]$Matches[5], [int]$Matches[6], [long]$Matches[7], [int]$Matches[8], $play)
                     } else {
                         [void]$result.Problems.Add("Export ${blockNo}, line ${lineNo}: not a valid level record. It was skipped.")
+                    }
+                    continue
+                }
+                if ($q -match '^P f=(\d{2,4}) m=(\d{2,4})$') {
+                    # Outdoor pace of one player in yards per second x100: on foot, mounted.
+                    $f = [int]$Matches[1]; $m = [int]$Matches[2]
+                    if ($f -ge 200 -and $f -le 1500 -and $m -ge $f -and $m -le 4000) {
+                        [void]$result.Pace.Add(@($f, $m))
+                    } else {
+                        [void]$result.Problems.Add("Export ${blockNo}, line ${lineNo}: not a valid pace record. It was skipped.")
                     }
                     continue
                 }
@@ -417,6 +427,26 @@ function Add-Levels($levels) {
     [IO.File]::WriteAllText($LevelsPath, (($out -join "`n") + "`n"))
 }
 
+# pace.txt: "<on foot yd/s x100> <mounted yd/s x100>" per report. The median ratio of at least
+# two reports becomes ns.SharedMountFactor (how much faster a mount is than running).
+$PacePath = Join-Path $Root 'data/pace.txt'
+$PaceReports = 2
+function Read-Pace {
+    $all = New-Object Collections.ArrayList
+    if (Test-Path $PacePath) {
+        foreach ($line in [IO.File]::ReadAllLines($PacePath)) { if ($line -match '^(\d+) (\d+)$') { [void]$all.Add(@([int]$Matches[1], [int]$Matches[2])) } }
+    }
+    return ,$all
+}
+function Add-Pace($reports) {
+    $all = Read-Pace
+    foreach ($r in $reports) { [void]$all.Add($r) }
+    $out = New-Object Collections.ArrayList
+    [void]$out.Add('# Quest Ledger outdoor pace: <on foot yd/s x100> <mounted yd/s x100>, one line per report')
+    foreach ($r in $all) { [void]$out.Add(('{0} {1}' -f $r[0], $r[1])) }
+    [IO.File]::WriteAllText($PacePath, (($out -join "`n") + "`n"))
+}
+
 # notoffered.txt: "<questID> <highest level it was not offered at> <reports>" per line, sorted.
 # Two reports make it shared: the route then leaves that quest out for everyone.
 $NotOfferedPath = Join-Path $Root 'data/notoffered.txt'
@@ -583,6 +613,12 @@ function Write-Lua($obs, $fl) {
         foreach ($b in ($band.Keys | Sort-Object)) { [void]$out.Add(('[{0}]={{{1},{2},{3}}},' -f $b, $band[$b][0], $band[$b][1], $band[$b][2])) }
     }
     [void]$out.Add('}')
+    $pace = Read-Pace
+    if ($pace.Count -ge $PaceReports) {
+        $ratios = @($pace | ForEach-Object { $_[1] / $_[0] } | Sort-Object)
+        $mid = if ($ratios.Count % 2) { $ratios[($ratios.Count - 1) / 2] } else { ($ratios[$ratios.Count / 2 - 1] + $ratios[$ratios.Count / 2]) / 2 }
+        [void]$out.Add([string]::Format([Globalization.CultureInfo]::InvariantCulture, 'ns.SharedMountFactor = {0:0.00}', $mid))
+    }
     [void]$out.Add('ns.SharedNotOffered = {')
     $no = Read-NotOffered
     foreach ($id in ($no.Keys | Sort-Object)) {
@@ -676,6 +712,7 @@ $flightCount = $sub.Flights.Count
 $levelCount = $sub.Levels.Count
 $notOfferedCount = $sub.NotOffered.Count
 $entranceCount = $sub.Entrances.Count
+$paceCount = $sub.Pace.Count
 $noun = if ($count -eq 1) { 'quest record' } else { 'quest records' }
 $details = 'Quest Ledger {0}, client {1}, {2}' -f (($sub.Versions.Keys | Sort-Object) -join '/'), (($sub.Clients.Keys | Sort-Object) -join '/'), (($sub.Locales.Keys | Sort-Object) -join '/')
 
@@ -683,7 +720,7 @@ $reply = New-Object Collections.ArrayList
 $problems = @($sub.Problems | Select-Object -First 20)
 $more = $sub.Problems.Count - $problems.Count
 
-if ($count -eq 0 -and $flightCount -eq 0 -and $levelCount -eq 0 -and $notOfferedCount -eq 0 -and $entranceCount -eq 0) {
+if ($count -eq 0 -and $flightCount -eq 0 -and $levelCount -eq 0 -and $notOfferedCount -eq 0 -and $entranceCount -eq 0 -and $paceCount -eq 0) {
     [void]$reply.Add('**No quest records could be read from this submission.**')
     [void]$reply.Add('')
     foreach ($p in $problems) { [void]$reply.Add("- $p") }
@@ -752,6 +789,7 @@ if ($flightCount -gt 0) { Write-Flights $fl }
 if ($levelCount -gt 0) { Add-Levels $sub.Levels }
 if ($notOfferedCount -gt 0) { Add-NotOffered $sub.NotOffered }
 if ($entranceCount -gt 0) { Add-Entrances $sub.Entrances }
+if ($paceCount -gt 0) { Add-Pace $sub.Pace }
 Write-Lua $obs $fl
 [void]$reply.Add("**Added to the shared database:** $count $noun, $new of them new. Thank you for contributing!")
 if ($flightCount -gt 0) { [void]$reply.Add("Also $flightCount flight times.") }
